@@ -169,9 +169,9 @@ contains ``WOut``, the break code indicating why propagation stopped; see
 Plotting trajectories
 ---------------------
 
-The following example plots the first trajectory from an HDF5 file. Coordinates
-are stored in the default GT units (metres) and can be converted with
-:py:data:`~gtsimulation.common.Units`.
+The following Matplotlib example plots the first trajectory from an HDF5 file.
+Coordinates are stored in the default GT units (metres) and can be converted
+with :py:data:`~gtsimulation.common.Units`.
 
 .. code-block:: python
 
@@ -197,3 +197,26 @@ are stored in the default GT units (metres) and can be converted with
     axes.legend()
 
     plt.show()
+
+The same trajectory can be plotted with PyVista in an interactive 3D window.
+PyVista can use a GPU through VTK/OpenGL.
+
+.. code-block:: python
+
+    import h5py
+    import numpy as np
+    import pyvista as pv
+    from gtsimulation.common import Units
+
+    with h5py.File("simulation_0.h5", "r") as file:
+        coordinates = file["events"]["0"]["Track"]["Coordinates"][:]
+
+    coordinates = coordinates / Units.kpc
+    trajectory = pv.PolyData()
+    trajectory.points = coordinates
+    trajectory.lines = np.r_[len(coordinates), np.arange(len(coordinates))]
+
+    plotter = pv.Plotter()
+    plotter.add_mesh(trajectory, color="orange", line_width=2)
+    plotter.add_axes()
+    plotter.show()
