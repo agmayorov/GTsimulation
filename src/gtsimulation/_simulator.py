@@ -44,9 +44,12 @@ class GTSimulator(ABC):
 
         * ``UseAdaptiveStep``: bool – Enable adaptive stepping (default: False).
         * ``InitialStep``: float – Initial time step in seconds (used only if adaptive).
-        * ``MinLarmorRad``: int – Minimum number of Larmor radii per step.
-        * ``MaxLarmorRad``: int – The minimal number of points per Larmor radius.
-        * ``LarmorRad``: int – The fixed number of points per Larmor radius (used when a fixed resolution is desired).
+        * ``LarmorRad``: int – Number of steps per Larmor radius (default: 600).
+        * ``MinLarmorRad``, ``MaxLarmorRad``: int – Allowed range of steps per Larmor radius.
+        * ``GyroPoints``: int – Number of steps per gyroperiod; selects gyroperiod-based stepping.
+        * ``MinGyroPoints``, ``MaxGyroPoints``: int – Allowed range of steps per gyroperiod;
+          either key selects gyroperiod-based stepping. Unspecified bounds default to 100.
+        * ``MaxTimeStep``: float – Upper bound on the adaptive step in seconds.
 
     Bfield : :py:class:`~gtsimulation.magnetic_field.AbsBfield` or None, optional
         Magnetic field model object. If None, no magnetic field is applied.
@@ -173,7 +176,7 @@ class GTSimulator(ABC):
             self,
             Particles: Flux,
             Num: int,
-            Step: float,
+            Step: float | dict,
             Bfield: AbsBfield | None = None,
             Efield: GeneralFieldE | None = None,
             Medium: GTGeneralMedium | None = None,
@@ -369,20 +372,35 @@ class GTSimulator(ABC):
             self.logger.debug("Using adaptive time step: %s", self.UseAdaptiveStep)
             self.logger.debug("Initial time step: %f seconds", self.Step)
 
-            N = Step.get("LarmorRad", None)
-            if N is not None:
-                self.N1 = self.N2 = N
-                self.logger.debug("Steps per Larmor radius: %d", N)
+            gyro_keys = {"GyroPoints", "MinGyroPoints", "MaxGyroPoints"}
+            self.use_gyro_step = bool(gyro_keys.intersection(Step))
+            if self.use_gyro_step and {"LarmorRad", "MinLarmorRad", "MaxLarmorRad"}.intersection(Step):
+                raise ValueError("Larmor and gyro step settings cannot be combined")
+            if self.use_gyro_step:
+                N = Step.get("GyroPoints")
+                if N is not None:
+                    self.N1 = self.N2 = N
+                else:
+                    self.N1 = Step.get("MinGyroPoints", 100)
+                    self.N2 = Step.get("MaxGyroPoints", 100)
+                self.logger.debug("Steps per gyroperiod: %d–%d", self.N1, self.N2)
             else:
-                self.N1 = Step.get("MinLarmorRad", 600)
-                self.N2 = Step.get("MaxLarmorRad", 600)
-                self.logger.debug("Min steps per Larmor radius: %d", self.N1)
-                self.logger.debug("Max steps per Larmor radius: %d", self.N2)
+                N = Step.get("LarmorRad", None)
+                if N is not None:
+                    self.N1 = self.N2 = N
+                    self.logger.debug("Steps per Larmor radius: %d", N)
+                else:
+                    self.N1 = Step.get("MinLarmorRad", 600)
+                    self.N2 = Step.get("MaxLarmorRad", 600)
+                    self.logger.debug("Min steps per Larmor radius: %d", self.N1)
+                    self.logger.debug("Max steps per Larmor radius: %d", self.N2)
 
             assert isinstance(self.UseAdaptiveStep, bool)
             assert isinstance(self.Step, (int, float))
             assert isinstance(self.N1, int) and isinstance(self.N2, int)
             assert self.N1 <= self.N2
+            if self.use_gyro_step:
+                assert self.N1 > 0
         else:
             raise Exception("Step should be numeric or dict")
 
@@ -713,7 +731,10 @@ class GTSimulator(ABC):
                     i_save += 1
 
                 if self.UseAdaptiveStep:
-                    Step = self._adaptive_step(Q, m, B, Vm, T, M, Step, self.N1, self.N2, self.time_step_max)
+                    if self.use_gyro_step:
+                        Step = self._gyro_step(Q, m, B, T, M, Step, self.N1, self.N2, self.time_step_max)
+                    else:
+                        Step = self._adaptive_step(Q, m, B, Vm, T, M, Step, self.N1, self.N2, self.time_step_max)
                     self.Step = Step
 
                 PathLen = V_norm * Step
@@ -1017,6 +1038,17 @@ class GTSimulator(ABC):
         if dt > dt_max:
             return dt_max
         return dt
+
+    @staticmethod
+    @njit(fastmath=True)
+    def _gyro_step(q, m, B, T, M, dt, N1, N2, dt_max):
+        B_n = np.linalg.norm(B)
+        if q == 0 or B_n == 0 or M == 0:
+            return min(dt, dt_max)
+        period = 2 * np.pi * (1 + T / M) * m / (np.abs(q) * B_n)
+        if not N1 <= period / dt <= N2:
+            dt = period / np.sqrt(N1 * N2)
+        return min(dt, dt_max)
 
     @abstractmethod
     def AlgoStep(self, T, M, Q, Vm, r, H, E):

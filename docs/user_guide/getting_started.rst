@@ -80,6 +80,8 @@ Buneman–Boris particle pusher.
        Bfield=b_field,
    )
 
+For a step that adapts to the magnetic field, see :ref:`adaptive-time-step`.
+
 Run the simulation by calling the simulator object:
 
 .. code-block:: python
