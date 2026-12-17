@@ -7,6 +7,7 @@ from enum import Enum
 class GeneratorModes(Enum):
     Inward = 1
     Outward = -1
+    Uniform4Pi = 0
 
 
 class AbsDistribution(ABC):
@@ -58,7 +59,7 @@ class SphereSurf(AbsDistribution):
             v = np.tile(self.flux.V0, (self.flux.Nevents, 1)) / np.linalg.norm(self.flux.V0)
         else:
             match self.flux.Mode:
-                case GeneratorModes.Inward:
+                case GeneratorModes.Inward | GeneratorModes.Outward:
                     if hasattr(self.flux, "Bfield") and self.flux.Pitch is not None:
                         v = self.generate_v_pitch(r_ret)
                     else:
@@ -75,7 +76,9 @@ class SphereSurf(AbsDistribution):
                         phi = 2 * np.pi * np.random.rand(1, 1, self.flux.Nevents)
                         p = np.concatenate((-sin_theta * np.cos(phi), -sin_theta * np.sin(phi), -cos_theta))
                         v = np.concatenate([S[:, :, i] @ p[:, :, i] for i in range(self.flux.Nevents)], axis=1).T
-                case GeneratorModes.Outward:
+                        if self.flux.Mode is GeneratorModes.Outward:
+                            v = -v
+                case GeneratorModes.Uniform4Pi:
                     if hasattr(self.flux, "Bfield") and self.flux.Pitch is not None:
                         v = self.generate_v_pitch(r_ret)
                     else:
@@ -84,11 +87,14 @@ class SphereSurf(AbsDistribution):
         return r_ret, v
 
     def __str__(self):
-        return (
+        s = (
             "Sphere Surface\n"
             f"\tCenter: {self.Center}\n"
             f"\tRadius: {self.Radius}"
         )
+        if self.flux is not None:
+            s += f"\n\tMode: {self.flux.Mode.name}"
+        return s
 
 
 class SphereVol(AbsDistribution):

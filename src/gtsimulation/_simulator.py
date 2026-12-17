@@ -503,8 +503,12 @@ class GTSimulator(ABC):
         if forward_trck is not None:
             self.ForwardTracing = forward_trck
             return
-        self.ForwardTracing = self.Particles.Mode.value
-        self.logger.debug("Tracing: %s", "Inward" if self.ForwardTracing == 1 else "Outward")
+        # SphereSurf already sets the launch direction relative to the surface.
+        if isinstance(flux._distribution, distribution.SphereSurf):
+            self.ForwardTracing = 1
+        else:
+            self.ForwardTracing = -1 if flux.Mode is distribution.GeneratorModes.Outward else 1
+        self.logger.debug("Tracing: %s", "Forward" if self.ForwardTracing == 1 else "Backward")
 
     def __SetSave(self, Save):
         Nsave = Save if not isinstance(Save, list) else Save[0]

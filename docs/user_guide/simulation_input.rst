@@ -54,3 +54,16 @@ generator, a list of particle types, and the total number of particles.
 The :mod:`gtsimulation.particle.generator` module contains submodules with classes for generating
 spatial (:mod:`~gtsimulation.particle.generator.distribution`) and
 energy (:mod:`~gtsimulation.particle.generator.spectrum`) distributions.
+
+Launch directions on a sphere
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+``SphereSurf`` samples starting points uniformly over the surface of a sphere. The ``Mode`` parameter of
+``Flux`` controls the launch direction at each point.
+
+- ``"Inward"`` (default) samples the inward hemisphere with a cosine distribution about the inward normal.
+- ``"Outward"`` uses the same cosine distribution about the outward normal.
+- ``"Uniform4Pi"`` samples directions uniformly over :math:`4\pi` steradians, independently of the starting point.
+
+For the two cosine distributions, the probability per unit solid angle is proportional to :math:`\cos\theta`,
+where :math:`\theta` is the angle to the corresponding normal. With ``Radius=0``, all three modes produce an
+isotropic point source. An explicit ``V0`` or pitch angle overrides the angular distribution.
