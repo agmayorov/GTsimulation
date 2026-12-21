@@ -218,7 +218,7 @@ def main():
         from gtsimulation.magnetic_field.magnetosphere import Gauss
         Gauss(date=DATE, model="MagModel4", model_type="core", moon="Ganymede")
 
-    for code in ("89", "96", "15B"):
+    for code in ("89", "96", "05", "15B"):
         with check(f"Tsyganenko: T{code}"):
             from gtsimulation.magnetic_field.magnetosphere import Tsyganenko
             Tsyganenko(date=DATE, ModCode=code)
