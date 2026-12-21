@@ -1,7 +1,6 @@
 import datetime
 import os
 from enum import Enum
-from pathlib import Path
 from typing import Union
 
 import numpy as np
@@ -118,13 +117,7 @@ versions_dict = {GaussModels.IGRF: [13, 14],
 
 def load_earth_reference(date: datetime.datetime) -> tuple[np.ndarray, np.ndarray]:
     """Load the IGRF-14 coefficients used as the Earth reference field."""
-    coefficients_path = (
-        Path(__file__).resolve().parent
-        / "Earth"
-        / "IGRF14"
-        / "igrf14coeffs.npy"
-    )
-    g, h, _ = LoadGaussCoeffs(coefficients_path, date)
+    g, h, _ = LoadGaussCoeffs(date)
     return g, h
 
 
@@ -150,7 +143,7 @@ class Gauss(AbsBfield):
         self.mat_file_loc = ""
         self.npy_file_loc = ""
         self.SetFullModelName()
-        self.g, self.h, self.gh = LoadGaussCoeffs(self.npy_file_loc, self.Date)
+        self.g, self.h, self.gh = LoadGaussCoeffs(self.Date, self.npy_file_loc)
 
     def calc_field(self, x, y, z):
         coord = self.coord
@@ -268,7 +261,7 @@ class Gauss(AbsBfield):
 
     def update_state(self, new_date):
         self.Date = new_date
-        self.g, self.h, self.gh = LoadGaussCoeffs(self.npy_file_loc, self.Date)
+        self.g, self.h, self.gh = LoadGaussCoeffs(self.Date, self.npy_file_loc)
 
     def SetFullModelName(self):
         assert self.Model in body_dict[self.BBody]

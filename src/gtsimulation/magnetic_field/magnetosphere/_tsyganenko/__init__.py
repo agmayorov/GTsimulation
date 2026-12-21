@@ -4,8 +4,9 @@ import numpy as np
 
 from gtsimulation.common import Units, Regions
 from gtsimulation.magnetic_field import AbsBfield
-from gtsimulation.magnetic_field.magnetosphere.Functions import transformations, t89, t96, t15B
-from ._gauss import load_earth_reference
+from gtsimulation.magnetic_field.magnetosphere.Functions import transformations
+from gtsimulation.magnetic_field.magnetosphere.Functions.gauss import LoadGaussCoeffs
+from . import t89, t96, t15B
 
 
 class Tsyganenko(AbsBfield):
@@ -31,9 +32,9 @@ class Tsyganenko(AbsBfield):
         self.mod_code = str(ModCode)
         self.T_input = None
         if self.mod_code == '15B':
-            self.T_input = np.load(Path(__file__).resolve().parent.joinpath("Data", "T_input15B_short.npy"))
+            self.T_input = np.load(Path(__file__).resolve().parent / "T_input15B_short.npy")
         elif self.mod_code in ["89", "96"]:
-            self.T_input = np.load(Path(__file__).resolve().parent.joinpath("Data", "T_input_short.npy"))
+            self.T_input = np.load(Path(__file__).resolve().parent / "T_input_short.npy")
         else:
             raise ValueError("ModCode must take one of the values '89', '96', '15B'.")
         if not self.T_input['date'][0] <= date <= self.T_input['date'][-1]:
@@ -50,7 +51,7 @@ class Tsyganenko(AbsBfield):
         self.parmod = self._get_ind()
 
     def _get_psi(self):
-        self.g, self.h = load_earth_reference(self.Date)
+        self.g, self.h, _ = LoadGaussCoeffs(self.Date)
 
         # Direction of the centered geomagnetic dipole in GEO
         dipole_geo = transformations.get_dipole_direction(

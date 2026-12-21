@@ -1,9 +1,14 @@
 import os
 import datetime
+from pathlib import Path
+
 import numpy as np
 
 
-def LoadGaussCoeffs(npyfile: str | os.PathLike, date: datetime.datetime):
+_IGRF14_PATH = Path(__file__).resolve().parents[1] / "Earth" / "IGRF14" / "igrf14coeffs.npy"
+
+
+def LoadGaussCoeffs(date: datetime.datetime, npyfile: str | os.PathLike = _IGRF14_PATH):
     year = date.year
     y = year + (date - datetime.datetime(year, 1, 1)).days / (365 + float(
         (not bool(year % 4) and bool(year % 100)) or not bool(year % 400)))
