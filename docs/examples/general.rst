@@ -9,3 +9,4 @@ validation techniques to ensure the accuracy and reliability of the obtained sol
    :maxdepth: 1
 
    notebooks/backtracing.ipynb
+   notebooks/particle_pushers.ipynb

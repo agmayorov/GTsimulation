@@ -11,3 +11,4 @@ encountered in near-Earth space research.
    notebooks/dipole_field.ipynb
    notebooks/trapped_particles.ipynb
    notebooks/geomagnetic_cutoff.ipynb
+   notebooks/planetary_fileds.ipynb
