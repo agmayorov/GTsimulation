@@ -7,6 +7,7 @@ from gtsimulation.magnetic_field import AbsBfield
 from gtsimulation.magnetic_field.magnetosphere.Functions import transformations
 from gtsimulation.magnetic_field.magnetosphere.Functions.gauss import LoadGaussCoeffs
 from . import t89, t96, ts05, t15B
+from ._inputs import load_inputs
 
 
 class Tsyganenko(AbsBfield):
@@ -43,11 +44,11 @@ class Tsyganenko(AbsBfield):
         self.mod_code = str(ModCode)
         directory = Path(__file__).resolve().parent
         if self.mod_code == "05":
-            self.T_input = np.load(directory / "T_input05_short.npy")
+            self.T_input = load_inputs(directory / "T_input05_short.npz")
         elif self.mod_code == "15B":
-            self.T_input = np.load(directory / "T_input15B_short.npy")
+            self.T_input = load_inputs(directory / "T_input15B_short.npz")
         elif self.mod_code in ["89", "96"]:
-            self.T_input = np.load(directory / "T_input_short.npy")
+            self.T_input = load_inputs(directory / "T_input_short.npz")
         else:
             raise ValueError("Unknown Tsyganenko model.")
         if not self.T_input['date'][0] <= date <= self.T_input['date'][-1]:
