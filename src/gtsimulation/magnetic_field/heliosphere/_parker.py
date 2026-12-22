@@ -9,95 +9,131 @@ from gtsimulation.magnetic_field.heliosphere.Functions import transformations
 
 class Parker(AbsBfield):
     """
-    Parker spiral model of the interplanetary magnetic field with an optional
-    heliospheric current sheet (HCS) and turbulent fluctuations (slab + 2D).
+    Parker spiral model of the interplanetary magnetic field.
 
-    The regular part is the classical Parker field with a possible HCS
-    whose tilt angle varies with the solar cycle. Turbulence is simulated
-    as a superposition of slab and 2D modes following the approach described
-    in [1]_.
+    The solar wind carries the magnetic field outward as the Sun rotates,
+    winding the field lines into a spiral. The heliospheric current sheet
+    (HCS) separates regions of opposite magnetic polarity. A fixed nonzero
+    tilt produces a wavy sheet whose phase changes with time.
+
+    Optional turbulence follows the approach of Laitinen et al. [1]_.
+    The 2D modes describe fluctuations that vary across the spiral.
+    Radial and azimuthal modes together approximate slab turbulence,
+    which varies along the mean field.
 
     Parameters
     ----------
-    date : datetime.date or int, optional
-        Initial epoch. If int, interpreted as seconds from an arbitrary
-        reference; if datetime.date, converted to Unix time (seconds since
-        1970-01-01). Default 0.
+    date : datetime.datetime or int, default=0
+        Initial epoch setting the rotation phase of the HCS. An integer
+        gives elapsed seconds. For a datetime, the model uses 365.25 days
+        per year, the one-based day of year and the time of day. Both
+        forms include a fixed phase offset of 2,488,320 seconds.
     magnitude : float, default=2.09
-        Magnetic field magnitude at 1 AU (nT).
+        Strength of the radial field at 1 AU in nT, away from the HCS.
+        This also sets the overall scale of the turbulent field.
     polarity : int, default=-1
-        Polarity sign of the field (+1 or -1).
-    tilt_angle : float or None, optional
-        Constant tilt angle of the heliospheric current sheet (radians).
-        If None (default), the tilt angle varies with the 11‑year solar cycle
-        according to an empirical fit.
+        Sign of the radial field north of the HCS (+1 outward, -1 inward).
+    tilt_angle : float, default=np.pi / 30
+        Fixed HCS tilt in radians. The default corresponds to 6 degrees.
+        At zero tilt the sheet lies in the solar equatorial plane.
     use_reg : bool, default=True
         Whether to include the regular Parker field (including HCS if enabled).
     use_hcs : bool, default=True
-        Whether to include the heliospheric current sheet modulation.
+        Reverse the regular field across the HCS. If disabled, the radial
+        field has the same polarity in both hemispheres.
     use_turb : bool, default=False
         Whether to add turbulent fluctuations.
     use_slab : bool, default=True
-        Whether to include the slab component of turbulence.
+        Include radial and azimuthal slab modes when ``use_turb=True``.
     use_2d : bool, default=True
-        Whether to include the 2D component of turbulence.
+        Include 2D modes when ``use_turb=True``.
     num_turb : int, default=256
-        Number of modes used in the turbulence spectrum.
+        Number of logarithmically spaced modes in each of the three spectra.
     log_kmin : float, default=1
-        Decimal logarithm of the minimum wave number (AU⁻¹).
+        Base-10 logarithm of the minimum angular wavenumber κ (see Notes).
     log_kmax : float, default=6
-        Decimal logarithm of the maximum wave number (AU⁻¹).
+        Base-10 logarithm of the maximum angular wavenumber κ (see Notes).
     coeff_turb : float, default=0.47
-        Scaling factor for the turbulent component.
+        The combined slab and 2D fluctuations are multiplied by
+        ``magnitude * coeff_turb``.
     coeff_2d : float, default=2.9
-        Scaling factor for the 2D component of turbulence.
+        Additional amplitude multiplier for the 2D component. The resulting
+        energy fraction also depends on the spectra and heliocentric distance.
 
     Notes
     -----
-    The regular Parker field is given by:
+    ``calc_field(x, y, z)`` takes heliocentric Cartesian coordinates in AU
+    and returns Cartesian field components in nT. In spherical coordinates,
+    with heliocentric distance r and colatitude θ, the regular field is
 
-        B_r = A0 / r² * HCS
-        B_φ = -A0 / r² * ((r - rs) ω / v_sw) sinθ * HCS
+    * ``B_r = polarity * magnitude * HCS / r²``
+    * ``B_θ = 0``
+    * ``B_φ = -B_r * (r - rs) * sin(θ) / a``
 
-    where HCS is the current sheet modulation (tanh profile).
+    Here ``rs = 5 R☉`` is the radius where the regular field is radial.
+    The spiral scale ``a = v_sw / ω`` depends on the solar rotation rate ω
+    and the solar wind speed ``v_sw = 300 + 475 (1 - sin⁸θ)`` in km/s.
+    The faster polar wind produces a less tightly wound spiral. The HCS
+    factor varies smoothly from +1 to -1 across the sheet following a
+    hyperbolic tangent profile. It is 1 when ``use_hcs=False``.
 
-    Turbulence is simulated as a sum of slab and 2D modes following the
-    synthetic turbulence model described in [1]_. The implementation
-    closely follows the formulas provided there.
+    The spectra use angular wavenumbers κ in inverse radians. The spectral
+    weights depend on ``κ/r`` for 2D and azimuthal slab modes and on
+    ``κ/√(a r)`` for radial slab modes. The break scales separating the
+    energy-containing and inertial ranges are ``λ⊥ = 0.04 (r/R☉)^0.8 R☉``
+    for 2D modes and ``λ∥ = 2 λ⊥`` for slab modes. This implementation uses
+    empirical amplitude normalizations and sets the turbulent field to
+    zero for ``r <= rs``.
 
     References
     ----------
-    .. [1] Engelbrecht, N. E., et al. (2022). ApJ, 941(2), 168.
-           doi:10.3847/1538-4357/aca892
+    .. [1] Laitinen, T., Dalla, S., Waterfall, C. O. G., and Hutchinson, A.
+           (2023). An Analytical Model of Turbulence in Parker Spiral Geometry
+           and Associated Magnetic Field Line Lengths. The Astrophysical
+           Journal, 943, 108. https://doi.org/10.3847/1538-4357/aca892
 
     Examples
     --------
+    >>> import numpy as np
     >>> from gtsimulation.magnetic_field.heliosphere import Parker
 
-    Create a model with default parameters (regular field only, no turbulence).
-    Compute the field at Earth's orbit (1 AU along the X-axis).
+    Evaluate the regular field with the default 6-degree tilt.
 
     >>> model = Parker()
-    >>> x, y, z = 1.0, 0.0, 0.0   # coordinates in AU
+    >>> x, y, z = 0.0, -1.0, 0.15   # coordinates in AU
     >>> Bx, By, Bz = model.calc_field(x, y, z)
     >>> print(f"B = ({Bx:.2f}, {By:.2f}, {Bz:.2f}) nT")
 
-    Override the HCS tilt angle with a constant value (e.g., 0.5 rad).
+    At this epoch, increasing the tilt to 15 degrees puts the same point
+    on the opposite side of the current sheet.
 
-    >>> model_tilt = Parker(tilt_angle=0.5)
-    >>> Bx_t, By_t, Bz_t = model_tilt.calc_field(-x, y, z)
-    >>> print(f"B = ({Bx:.2f}, {By:.2f}, {Bz:.2f}) nT")
+    >>> model_tilt = Parker(tilt_angle=np.pi / 12)
+    >>> Bx_t, By_t, Bz_t = model_tilt.calc_field(x, y, z)
+    >>> print(f"B = ({Bx_t:.2f}, {By_t:.2f}, {Bz_t:.2f}) nT")
     """
 
     to_meters = Units.AU2m
     rs = 0.0232523
     omega = 2 * np.pi / 2160000
-    years11 = 347133600
     km2AU = 1 / Units.AU2km
 
-    def __init__(self, date: datetime.date | int = 0, magnitude=2.09, polarity=-1, tilt_angle=None,
-                 use_reg=True, use_hcs=True, use_turb=False, use_slab=True, use_2d=True,
-                 num_turb=256, log_kmin=1, log_kmax=6, coeff_turb=0.47, coeff_2d=2.9):
+    def __init__(
+            self,
+            date: datetime.date | int = 0,
+            magnitude=2.09,
+            polarity=-1,
+            tilt_angle=np.pi / 30,
+            use_reg=True,
+            use_hcs=True,
+            use_turb=False,
+            use_slab=True,
+            use_2d=True,
+            num_turb=256,
+            log_kmin=1,
+            log_kmax=6,
+            coeff_turb=0.47,
+            coeff_2d=2.9,
+    ):
         super().__init__()
         self.Region = Regions.Heliosphere
         self.ModelName = "Parker"
@@ -130,46 +166,31 @@ class Parker(AbsBfield):
         if t is not None:
             self.t = t
 
-        A0 = self.magnitude * self.polarity
-        t = self.t
         r, _, theta, phi = transformations.cart_to_sphere(x, y, z)
         v_wind = self.v_wind(theta, self.km2AU)
-        omega = self.omega
-        rs = self.rs
-        use_hcs = self.use_hcs
-
-        Bx = np.zeros_like(r)
-        By = np.zeros_like(r)
-        Bz = np.zeros_like(r)
 
         if self.use_reg:
-            years11 = self.years11
-
-            if self.tilt_angle is None:
-                alpha = self.CalcTiltAngle(t)
-                dalpha = np.sign(self.CalcTiltAngle(t + 1) - self.CalcTiltAngle(t - 1))
-            else:
-                alpha = self.tilt_angle
-                dalpha = 0.0
-
-            Br, Bphi = self._calc_regular(A0, t, r, theta, phi, v_wind, omega, rs, years11, alpha, dalpha, use_hcs)
-
-            Bx, By, Bz = transformations.sphere_to_cart(Br, 0, Bphi, theta, phi)
+            Bx, By, Bz = self._calc_regular(
+                r, theta, phi, v_wind, self.t, self.magnitude * self.polarity,
+                self.omega, self.rs, self.tilt_angle, self.use_hcs,
+            )
+        else:
+            Bx, By, Bz = np.zeros_like(r), np.zeros_like(r), np.zeros_like(r)
 
         if not self.use_turb:
             return Bx, By, Bz
 
-        bx_turb, by_turb, bz_turb = self._calc_turb(
-            r, theta, phi, v_wind / omega,
+        Bx_turb, By_turb, Bz_turb = self._calc_turb(
+            r, theta, phi, v_wind / self.omega,
             self.A_rad, self.alpha_rad, self.delta_rad,
             self.A_az, self.alpha_az, self.delta_az,
             self.A_2D, self.alpha_2D, self.delta_2D,
-            rs, self.k, self.dk, self.use_slab, self.use_2d, self.coeff_2d,
+            self.rs, self.k, self.dk, self.use_slab, self.use_2d, self.coeff_2d,
         )
         scale = self.magnitude * self.coeff_turb
-        Bx += scale * bx_turb
-        By += scale * by_turb
-        Bz += scale * bz_turb
+        Bx += scale * Bx_turb
+        By += scale * By_turb
+        Bz += scale * Bz_turb
 
         return Bx, By, Bz
 
@@ -178,43 +199,20 @@ class Parker(AbsBfield):
 
     @staticmethod
     @njit(fastmath=True)
-    def _calc_regular(A0, t, r, theta, phi, v_wind, omega, rs, years11, alpha, dalpha, use_hcs):
+    def _calc_regular(r, theta, phi, v_wind, t, A0, omega, rs, tilt_angle, use_hcs):
         HCS = 1.
         if use_hcs:
-            alpha_n = alpha - np.pi / years11 * (r - rs) / v_wind * dalpha
-
-            theta0 = np.pi / 2 - np.arctan(-np.tan(alpha_n) * np.sin(phi + omega * (r - rs) / v_wind -
-                                                                     omega * t))
+            theta0 = np.pi / 2
+            if tilt_angle != 0.0:
+                phase = phi + omega * (r - rs) / v_wind - omega * t
+                theta0 += np.arctan(np.tan(tilt_angle) * np.sin(phase))
             L = 0.0002
             dt = r * (theta - theta0) / L
             HCS = -np.tanh(dt)
 
         Br = A0 / r ** 2 * HCS
         Bphi = -A0 / r ** 2 * (((r - rs) * omega) / v_wind) * np.sin(theta) * HCS
-
-        return Br, Bphi
-
-    @staticmethod
-    @njit(fastmath=True)
-    def CalcTiltAngle(t):
-        a0 = 0.7502
-        a1 = 0.02332
-        b1 = -0.01626
-        a2 = -0.3268
-        b2 = 0.2016
-        a3 = -0.02814
-        b3 = 0.0005215
-        a4 = -0.08341
-        b4 = -0.04852
-        w = 9.318e-09
-
-        alpha = (a0 +
-                 a1 * np.cos(t * w) + b1 * np.sin(t * w) +
-                 a2 * np.cos(2 * t * w) + b2 * np.sin(2 * t * w) +
-                 a3 * np.cos(3 * t * w) + b3 * np.sin(3 * t * w) +
-                 a4 * np.cos(4 * t * w) + b4 * np.sin(4 * t * w))
-
-        return alpha
+        return transformations.sphere_to_cart(Br, 0, Bphi, theta, phi)
 
     @staticmethod
     @njit(fastmath=True)
@@ -233,27 +231,25 @@ class Parker(AbsBfield):
         self.k = np.logspace(log_kmin, log_kmax, self.num_turb)[:, np.newaxis]
         self.dk = self.k * (10 ** ((log_kmax - log_kmin) / (self.num_turb - 1)) - 1)
 
-        self.A_2D = np.random.randn(self.num_turb, 1) / 130
-        self.alpha_2D = np.random.rand(self.num_turb, 1) * 2 * np.pi
-        n = np.trunc(np.sin(self.alpha_2D) * self.k)
-        self.alpha_2D = np.real(np.arcsin(n / self.k) * (np.cos(self.alpha_2D) > 0) +
-                                (np.pi - np.arcsin(n / self.k)) * (np.cos(self.alpha_2D) < 0))
-        self.delta_2D = np.random.rand(self.num_turb, 1) * 2 * np.pi
+        # Keep the draw order fixed even when a component is disabled.
+        self.A_2D, self.alpha_2D, self.delta_2D = self._generate_modes()
+        self.A_rad, self.alpha_rad, self.delta_rad = self._generate_modes()
+        self.A_az, self.alpha_az, self.delta_az = self._generate_modes()
 
-        self.A_rad = np.random.randn(self.num_turb, 1) / 1.5
-        self.alpha_rad = np.random.rand(self.num_turb, 1) * 2 * np.pi
-        n = np.trunc(np.sin(self.alpha_rad) * self.k)
-        self.alpha_rad = np.real(np.arcsin(n / self.k) * (np.cos(self.alpha_rad) > 0) +
-                                 (np.pi - np.arcsin(n / self.k)) * (np.cos(self.alpha_rad) < 0))
-        self.delta_rad = np.random.rand(self.num_turb, 1) * 2 * np.pi
+        # Empirical normalization - check in future
+        self.A_2D /= 130
+        self.A_rad /= 1.5
+        self.A_az /= 4.5
 
-        self.A_az = np.random.randn(self.num_turb, 1) / 4.5
-        self.alpha_az = np.random.rand(self.num_turb, 1) * 2 * np.pi
-
-        n = np.trunc(np.sin(self.alpha_az) * self.k)
-        self.alpha_az = np.real(np.arcsin(n / self.k) * (np.cos(self.alpha_az) > 0) +
-                                (np.pi - np.arcsin(n / self.k)) * (np.cos(self.alpha_az) < 0))
-        self.delta_az = np.random.rand(self.num_turb, 1) * 2 * np.pi
+    def _generate_modes(self):
+        A = np.random.randn(*self.k.shape)
+        alpha = np.random.rand(*self.k.shape) * 2 * np.pi
+        n = np.trunc(np.sin(alpha) * self.k)
+        angle = np.arcsin(n / self.k)
+        cos_alpha = np.cos(alpha)
+        alpha = angle * (cos_alpha > 0) + (np.pi - angle) * (cos_alpha < 0)
+        delta = np.random.rand(*self.k.shape) * 2 * np.pi
+        return A, alpha, delta
 
     @staticmethod
     @njit(fastmath=True)
@@ -281,6 +277,8 @@ class Parker(AbsBfield):
         lam_slab = 2 * lam_2d
         dlam_slab = 2 * dlamd_2d
 
+        coeff_slab = 1 if use_slab else 0
+        coeff_2d = component_2d if use_2d else 0
         Br, Btheta, Bphi = 0., 0., 0.
 
         # TODO: calculation is point wise
@@ -352,14 +350,6 @@ class Parker(AbsBfield):
                                                                np.sin(phase_2d) * sinPsi ** 2 / np.tan(theta))
 
             # Total field
-            coeff_slab = 0
-            coeff_2d = 0
-            if use_slab:
-                coeff_slab = 1
-
-            if use_2d:
-                coeff_2d = component_2d
-
             Br += coeff_2d * Br_2d + coeff_slab * (Br_az + Br_rad)
             Btheta += coeff_2d * Btheta_2d + coeff_slab * (Btheta_az + Btheta_rad)
             Bphi += coeff_2d * Bphi_2d + coeff_slab * (Bphi_az + Bphi_rad)
