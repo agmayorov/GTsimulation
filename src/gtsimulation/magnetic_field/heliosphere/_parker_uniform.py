@@ -1,5 +1,5 @@
 import numpy as np
-from numba import njit, prange
+from numba import njit
 
 from gtsimulation.magnetic_field.heliosphere import Parker
 from gtsimulation.magnetic_field.heliosphere.Functions import transformations
@@ -25,20 +25,20 @@ class ParkerUniform(Parker):
     t : float, optional
         Model time in seconds for the regular field. Overrides the time
         derived from ``date`` when evaluating the field at the reference point.
-    coeff_turb : float, default=2
-        Amplitude multiplier for the combined slab and 2D fluctuations.
-    coeff_2d : float, default=2.1
-        Additional amplitude multiplier for the 2D component.
-    *args, **kwargs
-        Other arguments passed to `Parker`. Turbulence is disabled by default.
+    **kwargs
+        Additional keyword arguments passed to `Parker`, including
+        ``coeff_turb`` and ``coeff_2d``. The current sheet tilt is
+        specified in radians and defaults to ``np.pi / 30`` (6 degrees).
+        Set ``tilt_angle=0`` for a flat sheet.
+        Turbulence is disabled by default.
         Set ``use_turb=True`` to enable it and select components with
         ``use_slab`` and ``use_2d``.
 
     Notes
     -----
-    ``calc_field(x, y, z)`` takes heliocentric coordinates in AU and returns
-    Cartesian field components in nT. With turbulence disabled, ``calc_field()``
-    returns the uniform field. Calling ``update_state`` leaves the cached
+    ``calc_field(x, y, z)`` requires heliocentric coordinates in AU and returns
+    Cartesian field components in nT. With turbulence disabled, it returns
+    the same field at every point. Calling ``update_state`` leaves the cached
     regular field unchanged.
 
     Examples
@@ -50,133 +50,96 @@ class ParkerUniform(Parker):
     >>> bx, by, bz = model.calc_field(1.0, 0.001, 0.0)
     """
 
-    def __init__(self, x, y, z, t=None, coeff_turb=2, coeff_2d=2.1, *args, **kwargs):
-        super().__init__(coeff_turb=coeff_turb, coeff_2d=coeff_2d, *args, **kwargs)
+    def __init__(self, x, y, z, t=None, **kwargs):
+        super().__init__(**kwargs)
         self.ModelName = "ParkerUniform"
-        kwargs["use_turb"] = False
-        self.b = Parker(*args, **kwargs)
-        self.Bx, self.By, self.Bz = self.b.calc_field(x, y, z, t=t)
         self.x, self.y, self.z = x, y, z
         self.r, _, self.theta, self.phi = transformations.cart_to_sphere(x, y, z)
         self.wind = self.v_wind(self.theta, self.km2AU)
 
-    def calc_field(self, x=None, y=None, z=None):
-        Bx, By, Bz = 0, 0, 0
         if self.use_reg:
-            Bx += self.Bx
-            By += self.By
-            Bz += self.Bz
+            self.Bx, self.By, self.Bz = self._calc_regular(
+                self.r, self.theta, self.phi, self.wind, self.t if t is None else t,
+                self.magnitude * self.polarity, self.omega, self.rs, self.tilt_angle, self.use_hcs,
+            )
+        else:
+            self.Bx, self.By, self.Bz = 0., 0., 0.
 
+        if self.use_turb:
+            self._basis = self._local_basis()
+
+    def calc_field(self, x, y, z):
         if not self.use_turb:
-            return Bx, By, Bz
+            return self.Bx, self.By, self.Bz
 
-        bx_turb, by_turb, bz_turb = self._calc_turb(
-            self.r, self.theta, self.phi, self.wind / self.omega,
-            x, y, z,
+        Bx_turb, By_turb, Bz_turb = self._calc_turb(
+            self.r, self._basis, x, y, z,
             self.A_az, self.alpha_az, self.delta_az,
             self.A_2D, self.alpha_2D, self.delta_2D,
             self.rs, self.k, self.dk, self.use_slab, self.use_2d, self.coeff_2d,
         )
         scale = self.magnitude * self.coeff_turb
-        Bx += scale * bx_turb
-        By += scale * by_turb
-        Bz += scale * bz_turb
+        return (
+            self.Bx + scale * Bx_turb,
+            self.By + scale * By_turb,
+            self.Bz + scale * Bz_turb,
+        )
 
-        return Bx, By, Bz
+    def _local_basis(self):
+        """Return the two transverse axes and the local spiral direction."""
+        tanPsi = (self.r - self.rs) * np.sin(self.theta) / (self.wind / self.omega)
+        cosPsi = 1. / np.sqrt(1 + tanPsi ** 2)
+        sinPsi = tanPsi * cosPsi
+        ex = transformations.sphere_to_cart(0., 1., 0., self.theta, self.phi)
+        ey = transformations.sphere_to_cart(sinPsi, 0., cosPsi, self.theta, self.phi)
+        ez = transformations.sphere_to_cart(cosPsi, 0., -sinPsi, self.theta, self.phi)
+        return ex, ey, ez
 
     @staticmethod
     @njit(fastmath=True)
-    def _calc_turb(r_param, theta_param, phi_param, a,
-                   x, y, z,
-                   A_azimuth, alpha_azimuth, delta_azimuth,
+    def _calc_turb(r, basis, x, y, z,
+                   A_az, alpha_az, delta_az,
                    A_2d, alpha_2d, delta_2d,
-                   rs, k, dk, use_slab, use_2d, component_2d):
-        """
-        doi.org/10.3847/1538-4357/aca892/meta
-        """
+                   rs, k, dk, use_slab, use_2d, coeff_2d):
+        if r <= rs:
+            return 0., 0., 0.
+
+        ex, ey, ez = basis
+        x_new = ex[0] * x + ex[1] * y + ex[2] * z
+        y_new = ey[0] * x + ey[1] * y + ey[2] * z
+        z_new = ez[0] * x + ez[1] * y + ez[2] * z
+
         q_slab = 5 / 3
         q_2d = 8 / 3
-        p = 0
         gamma = 3
-
-        cospsi = 1. / np.sqrt(1 + ((r_param - rs) * np.sin(theta_param) / a) ** 2)
-        sinpsi = ((r_param - rs) * np.sin(theta_param) / a) / np.sqrt(1 + ((r_param - rs) * np.sin(theta_param) / a) ** 2)
-
-        i = np.array([1, 0, 0])
-        j = np.array([0, 1, 0])
-        kk = np.array([0, 0, 1])
-
-        e_r = np.sin(theta_param) * np.cos(phi_param) * i + np.sin(theta_param) * np.sin(phi_param) * j + np.cos(theta_param) * kk
-        e_phi = -np.sin(phi_param) * i + np.cos(phi_param) * j
-        e_theta = np.cos(theta_param) * np.cos(phi_param) * i + np.cos(theta_param) * np.sin(phi_param) * j - np.sin(theta_param) * kk
-
-        ez = cospsi * e_r - sinpsi * e_phi
-        ex = e_theta
-        ey = sinpsi * e_r + cospsi * e_phi
-
-        z_new = ez@np.array([x, y, z])
-        x_new = ex@np.array([x, y, z])
-        y_new = ey@np.array([x, y, z])
-
-        lam_2d = 0.04 * (r_param / (rs / 5)) ** 0.8 * (rs / 5)
+        radial_scale = r ** (-gamma / 2)
+        lam_2d = 0.04 * (r / (rs / 5)) ** 0.8 * (rs / 5)
         lam_slab = 2 * lam_2d
 
-        Bx_helio, By_helio = 0., 0.
-
-        # TODO: calculation is point wise
-
-        for mod in prange(len(k)):
-            # Slab spectrum
-
-            numer_slab = dk[mod, 0] * k[mod, 0] ** p
-            B_azimuth = A_azimuth[mod, 0] * r_param ** (-gamma / 2)
-            brk_azimuth = lam_slab * k[mod, 0] / r_param
-            denom_azimuth = (1 + brk_azimuth ** (p + q_slab))
-            spectrum_azimuth = np.sqrt(numer_slab / denom_azimuth)
-
-            deltaB_azimuth = B_azimuth * spectrum_azimuth
-
-            # 2d spectrum
-
-            B_2d = A_2d[mod, 0] * r_param ** (-gamma / 2)
-            brk_2d = lam_2d * k[mod, 0] / r_param
-            denom_2d = (1 + brk_2d ** (p + q_2d))
-            numer_2d = dk[mod, 0] * k[mod, 0] ** (p + 1)
-            spectrum_2d = np.sqrt(2 * np.pi * numer_2d / denom_2d)
-            deltaB_2d = B_2d * spectrum_2d
-
-            # Slab polarization and phase
-            phase_azimuth = k[mod, 0] * z_new/r_param + delta_azimuth[mod, 0]
-
-            # 2d polarization and phase
-            phase_2d = k[mod, 0]/r_param * (np.cos(alpha_2d[mod, 0]) * x_new + np.sin(alpha_2d[mod, 0]) * y_new) + \
-                       delta_2d[mod, 0]
-
-            # Slab field
-            Bx_slab = deltaB_azimuth * np.cos(phase_azimuth) * np.cos(alpha_azimuth[mod, 0])
-            By_slab = deltaB_azimuth * np.cos(phase_azimuth) * np.sin(alpha_azimuth[mod, 0])
-
-            # 2D field
-            Bx_2d = deltaB_2d * np.cos(phase_2d) * np.cos(alpha_2d[mod, 0])
-            By_2d = deltaB_2d * np.cos(phase_2d) * np.sin(alpha_2d[mod, 0])
-
-            # Total field
-            coeff_slab = 0
-            coeff_2d = 0
+        Bx_local, By_local = 0., 0.
+        for mod in range(len(k)):
             if use_slab:
-                coeff_slab = 1.
+                brk_slab = lam_slab * k[mod, 0] / r
+                spectrum_slab = np.sqrt(dk[mod, 0] / (1 + brk_slab ** q_slab))
+                phase_slab = k[mod, 0] * z_new / r + delta_az[mod, 0]
+                B_slab = A_az[mod, 0] * radial_scale * spectrum_slab * np.cos(phase_slab)
+                Bx_local += B_slab * np.cos(alpha_az[mod, 0])
+                By_local += B_slab * np.sin(alpha_az[mod, 0])
 
             if use_2d:
-                coeff_2d = component_2d
+                brk_2d = lam_2d * k[mod, 0] / r
+                spectrum_2d = np.sqrt(2 * np.pi * dk[mod, 0] * k[mod, 0] / (1 + brk_2d ** q_2d))
+                cos_alpha = np.cos(alpha_2d[mod, 0])
+                sin_alpha = np.sin(alpha_2d[mod, 0])
+                phase_2d = k[mod, 0] / r * (cos_alpha * x_new + sin_alpha * y_new) + delta_2d[mod, 0]
+                B_2d = coeff_2d * A_2d[mod, 0] * radial_scale * spectrum_2d * np.cos(phase_2d)
+                Bx_local += B_2d * cos_alpha
+                By_local += B_2d * sin_alpha
 
-            Bx_helio += coeff_2d * Bx_2d + coeff_slab * Bx_slab
-            By_helio += coeff_2d * By_2d + coeff_slab * By_slab
-
-        Bx = Bx_helio * i@ex + By_helio * i@ey
-        By = Bx_helio * j@ex + By_helio * j@ey
-        Bz = Bx_helio * kk@ex + By_helio * kk@ey
-
-        return Bx * (r_param > rs), By * (r_param > rs), Bz * (r_param > rs)
+        Bx = Bx_local * ex[0] + By_local * ey[0]
+        By = Bx_local * ex[1] + By_local * ey[1]
+        Bz = Bx_local * ex[2] + By_local * ey[2]
+        return Bx, By, Bz
 
     def __str__(self):
         s = super().__str__().replace("Parker", "ParkerUniform")
