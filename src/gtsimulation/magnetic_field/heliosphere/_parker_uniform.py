@@ -1,22 +1,63 @@
-import datetime
-
 import numpy as np
-from numba import jit, prange
+from numba import njit, prange
 
-from gtsimulation.common import Units, Regions
 from gtsimulation.magnetic_field.heliosphere import Parker
 from gtsimulation.magnetic_field.heliosphere.Functions import transformations
 
 
 class ParkerUniform(Parker):
-    def __init__(self, x, y, z, t=None, coeff_noise=2, coeff_2d=2.1, *args, **kwargs):
-        super().__init__(coeff_noise=coeff_noise, coeff_2d=coeff_2d, *args, **kwargs)
+    """
+    Local approximation to the Parker spiral with optional slab and 2D turbulence.
+
+    Use this model to study particle transport near a chosen point in the
+    heliosphere. The regular Parker field is evaluated once at that point
+    and held uniform throughout the simulation. The local spiral direction
+    and turbulence scales are also fixed at the reference point.
+
+    With turbulence enabled, the field varies with position. Slab modes vary
+    along the local spiral direction and 2D modes vary in the plane normal
+    to it. Both produce magnetic fluctuations in that plane.
+
+    Parameters
+    ----------
+    x, y, z : float
+        Heliocentric Cartesian coordinates of the reference point in AU.
+    t : float, optional
+        Model time in seconds for the regular field. Overrides the time
+        derived from ``date`` when evaluating the field at the reference point.
+    coeff_turb : float, default=2
+        Amplitude multiplier for the combined slab and 2D fluctuations.
+    coeff_2d : float, default=2.1
+        Additional amplitude multiplier for the 2D component.
+    *args, **kwargs
+        Other arguments passed to `Parker`. Turbulence is disabled by default.
+        Set ``use_turb=True`` to enable it and select components with
+        ``use_slab`` and ``use_2d``.
+
+    Notes
+    -----
+    ``calc_field(x, y, z)`` takes heliocentric coordinates in AU and returns
+    Cartesian field components in nT. With turbulence disabled, ``calc_field()``
+    returns the uniform field. Calling ``update_state`` leaves the cached
+    regular field unchanged.
+
+    Examples
+    --------
+    Sample the turbulent field near a reference point at 1 AU.
+
+    >>> from gtsimulation.magnetic_field.heliosphere import ParkerUniform
+    >>> model = ParkerUniform(1.0, 0.0, 0.0, use_turb=True)
+    >>> bx, by, bz = model.calc_field(1.0, 0.001, 0.0)
+    """
+
+    def __init__(self, x, y, z, t=None, coeff_turb=2, coeff_2d=2.1, *args, **kwargs):
+        super().__init__(coeff_turb=coeff_turb, coeff_2d=coeff_2d, *args, **kwargs)
         self.ModelName = "ParkerUniform"
-        kwargs["use_noise"] = False
+        kwargs["use_turb"] = False
         self.b = Parker(*args, **kwargs)
         self.Bx, self.By, self.Bz = self.b.calc_field(x, y, z, t=t)
         self.x, self.y, self.z = x, y, z
-        self.r, _, self.theta, self.phi = transformations.Cart2Sphere(x, y, z)
+        self.r, _, self.theta, self.phi = transformations.cart_to_sphere(x, y, z)
         self.wind = self.v_wind(self.theta, self.km2AU)
 
     def calc_field(self, x=None, y=None, z=None):
@@ -26,51 +67,30 @@ class ParkerUniform(Parker):
             By += self.By
             Bz += self.Bz
 
-        if not self.use_noise:
+        if not self.use_turb:
             return Bx, By, Bz
 
-        r, _, theta, phi = transformations.Cart2Sphere(x, y, z)
-        omega = self.omega
-        rs = self.rs
-        v_wind = self.wind
-        a = v_wind / omega
-
-        A_rad = self.A_rad
-        alpha_rad = self.alpha_rad
-        delta_rad = self.delta_rad
-
-        A_azimuth = self.A_az
-        alpha_azimuth = self.alpha_az
-        delta_azimuth = self.delta_az
-
-        A_2D = self.A_2D
-        alpha_2D = self.alpha_2D
-        delta_2D = self.delta_2D
-
-        k = self.k
-        dk = self.dk
-
-        Bx_n, By_n, Bz_n = self._calc_noise(self.r, self.theta, self.phi, a,
-                                            x, y, z,
-                                            A_rad, alpha_rad, delta_rad,
-                                            A_azimuth, alpha_azimuth, delta_azimuth,
-                                            A_2D, alpha_2D, delta_2D,
-                                            rs, k, dk, self.use_slab, self.use_2d, self.coeff_2d)
-
-        Bx += self.magnitude * self.coeff_noise * Bx_n
-        By += self.magnitude * self.coeff_noise * By_n
-        Bz += self.magnitude * self.coeff_noise * Bz_n
+        bx_turb, by_turb, bz_turb = self._calc_turb(
+            self.r, self.theta, self.phi, self.wind / self.omega,
+            x, y, z,
+            self.A_az, self.alpha_az, self.delta_az,
+            self.A_2D, self.alpha_2D, self.delta_2D,
+            self.rs, self.k, self.dk, self.use_slab, self.use_2d, self.coeff_2d,
+        )
+        scale = self.magnitude * self.coeff_turb
+        Bx += scale * bx_turb
+        By += scale * by_turb
+        Bz += scale * bz_turb
 
         return Bx, By, Bz
 
     @staticmethod
-    @jit(fastmath=True, nopython=True)
-    def _calc_noise(r_param, theta_param, phi_param, a,
-                    x, y, z,
-                    A_rad, alpha_rad, delta_rad,
-                    A_azimuth, alpha_azimuth, delta_azimuth,
-                    A_2d, alpha_2d, delta_2d,
-                    rs, k, dk, use_slab, use_2d, component_2d):
+    @njit(fastmath=True)
+    def _calc_turb(r_param, theta_param, phi_param, a,
+                   x, y, z,
+                   A_azimuth, alpha_azimuth, delta_azimuth,
+                   A_2d, alpha_2d, delta_2d,
+                   rs, k, dk, use_slab, use_2d, component_2d):
         """
         doi.org/10.3847/1538-4357/aca892/meta
         """
@@ -81,9 +101,6 @@ class ParkerUniform(Parker):
 
         cospsi = 1. / np.sqrt(1 + ((r_param - rs) * np.sin(theta_param) / a) ** 2)
         sinpsi = ((r_param - rs) * np.sin(theta_param) / a) / np.sqrt(1 + ((r_param - rs) * np.sin(theta_param) / a) ** 2)
-
-        cospsi_ = 1. / np.sqrt(1 + ((r_param - rs) / a) ** 2)
-        sinpsi_ = ((r_param - rs) / a) / np.sqrt(1 + ((r_param - rs) / a) ** 2)
 
         i = np.array([1, 0, 0])
         j = np.array([0, 1, 0])
@@ -104,7 +121,7 @@ class ParkerUniform(Parker):
         lam_2d = 0.04 * (r_param / (rs / 5)) ** 0.8 * (rs / 5)
         lam_slab = 2 * lam_2d
 
-        Bx_helio, By_helio, Bz_helio = 0., 0., 0.
+        Bx_helio, By_helio = 0., 0.
 
         # TODO: calculation is point wise
 
@@ -138,29 +155,26 @@ class ParkerUniform(Parker):
             # Slab field
             Bx_slab = deltaB_azimuth * np.cos(phase_azimuth) * np.cos(alpha_azimuth[mod, 0])
             By_slab = deltaB_azimuth * np.cos(phase_azimuth) * np.sin(alpha_azimuth[mod, 0])
-            Bz_slab = 0
 
             # 2D field
             Bx_2d = deltaB_2d * np.cos(phase_2d) * np.cos(alpha_2d[mod, 0])
             By_2d = deltaB_2d * np.cos(phase_2d) * np.sin(alpha_2d[mod, 0])
-            Bz_2d = 0
 
             # Total field
             coeff_slab = 0
             coeff_2d = 0
             if use_slab:
-                coeff_slab = 1.  # 5.546/2 # 1 / 2
+                coeff_slab = 1.
 
             if use_2d:
                 coeff_2d = component_2d
 
             Bx_helio += coeff_2d * Bx_2d + coeff_slab * Bx_slab
             By_helio += coeff_2d * By_2d + coeff_slab * By_slab
-            Bz_helio += coeff_2d * Bz_2d + coeff_slab * Bz_slab
 
-        Bx = Bx_helio * i@ex + By_helio * i@ey + Bz_helio * i@ez
-        By = Bx_helio * j@ex + By_helio * j@ey + Bz_helio * j@ez
-        Bz = Bx_helio * kk@ex + By_helio * kk@ey + Bz_helio * kk@ez
+        Bx = Bx_helio * i@ex + By_helio * i@ey
+        By = Bx_helio * j@ex + By_helio * j@ey
+        Bz = Bx_helio * kk@ex + By_helio * kk@ey
 
         return Bx * (r_param > rs), By * (r_param > rs), Bz * (r_param > rs)
 

@@ -226,45 +226,45 @@ def main():
     print("\n--- Heliosphere fields ---", flush=True)
     with check("Parker: regular field without HCS"):
         from gtsimulation.magnetic_field.heliosphere import Parker
-        Parker(date=DATE, use_noise=False, use_hcs=False)
+        Parker(date=DATE, use_turb=False, use_hcs=False)
 
     with check("Parker: regular field with HCS"):
         from gtsimulation.magnetic_field.heliosphere import Parker
-        Parker(date=DATE, use_noise=False, use_hcs=True)
+        Parker(date=DATE, use_turb=False, use_hcs=True)
 
     for slab, two_d in ((True, False), (False, True), (True, True)):
-        with check(f"Parker: noise, slab={slab}, 2D={two_d}"):
+        with check(f"Parker: turbulence, slab={slab}, 2D={two_d}"):
             from gtsimulation.magnetic_field.heliosphere import Parker
-            Parker(date=DATE, use_noise=True, use_slab=slab, use_2d=two_d)
+            Parker(date=DATE, use_turb=True, use_slab=slab, use_2d=two_d)
 
     with check("ParkerUniform: regular field"):
         from gtsimulation.magnetic_field.heliosphere import ParkerUniform
-        ParkerUniform(x=1., y=0.1, z=0.2, use_noise=False)
+        ParkerUniform(x=1., y=0.1, z=0.2, use_turb=False)
 
     for slab, two_d in ((True, False), (False, True), (True, True)):
-        with check(f"ParkerUniform: noise, slab={slab}, 2D={two_d}"):
+        with check(f"ParkerUniform: turbulence, slab={slab}, 2D={two_d}"):
             from gtsimulation.magnetic_field.heliosphere import ParkerUniform
-            ParkerUniform(x=1., y=0.1, z=0.2, use_noise=True, use_slab=slab, use_2d=two_d)
+            ParkerUniform(x=1., y=0.1, z=0.2, use_turb=True, use_slab=slab, use_2d=two_d)
 
     with check("UniformHelio: regular field"):
         from gtsimulation.magnetic_field.heliosphere import UniformHelio
-        UniformHelio(use_noise=False)
+        UniformHelio(use_turb=False)
 
-    with check("UniformHelio: slab noise"):
+    with check("UniformHelio: slab turbulence"):
         from gtsimulation.magnetic_field.heliosphere import UniformHelio
-        UniformHelio(use_noise=True, use_slab=True, use_2d=False)
+        UniformHelio(use_turb=True, use_slab=True, use_2d=False)
 
     if args.skip_heavy:
-        skipped.extend(["UniformHelio: 2D noise (--skip-heavy)",
-                        "UniformHelio: slab + 2D noise (--skip-heavy)"])
+        skipped.extend(["UniformHelio: 2D turbulence (--skip-heavy)",
+                        "UniformHelio: slab + 2D turbulence (--skip-heavy)"])
     else:
-        with check("UniformHelio: 2D noise (large constructor allocations)"):
+        with check("UniformHelio: 2D turbulence (large constructor allocations)"):
             from gtsimulation.magnetic_field.heliosphere import UniformHelio
-            UniformHelio(use_noise=True, use_slab=False, use_2d=True)
+            UniformHelio(use_turb=True, use_slab=False, use_2d=True)
 
-        with check("UniformHelio: slab + 2D noise (large constructor allocations)"):
+        with check("UniformHelio: slab + 2D turbulence (large constructor allocations)"):
             from gtsimulation.magnetic_field.heliosphere import UniformHelio
-            UniformHelio(use_noise=True, use_slab=True, use_2d=True)
+            UniformHelio(use_turb=True, use_slab=True, use_2d=True)
 
     print("\n--- Galaxy fields ---", flush=True)
     with check("JF12mod: regular field"):

@@ -9,9 +9,8 @@ from gtsimulation.magnetic_field.heliosphere.Functions import transformations
 
 class Parker(AbsBfield):
     """
-    Parker spiral model of the interplanetary magnetic field with optional
-    heliospheric current sheet (HCS), corotating interaction regions (CIR),
-    and turbulent fluctuations (slab + 2D components).
+    Parker spiral model of the interplanetary magnetic field with an optional
+    heliospheric current sheet (HCS) and turbulent fluctuations (slab + 2D).
 
     The regular part is the classical Parker field with a possible HCS
     whose tilt angle varies with the solar cycle. Turbulence is simulated
@@ -36,21 +35,19 @@ class Parker(AbsBfield):
         Whether to include the regular Parker field (including HCS if enabled).
     use_hcs : bool, default=True
         Whether to include the heliospheric current sheet modulation.
-    use_cir : bool, default=False
-        Whether to include CIR effects (not implemented yet).
-    use_noise : bool, default=False
+    use_turb : bool, default=False
         Whether to add turbulent fluctuations.
     use_slab : bool, default=True
         Whether to include the slab component of turbulence.
     use_2d : bool, default=True
         Whether to include the 2D component of turbulence.
-    noise_num : int, default=256
+    num_turb : int, default=256
         Number of modes used in the turbulence spectrum.
     log_kmin : float, default=1
         Decimal logarithm of the minimum wave number (AU⁻¹).
     log_kmax : float, default=6
         Decimal logarithm of the maximum wave number (AU⁻¹).
-    coeff_noise : float, default=0.47
+    coeff_turb : float, default=0.47
         Scaling factor for the turbulent component.
     coeff_2d : float, default=2.9
         Scaling factor for the 2D component of turbulence.
@@ -77,7 +74,7 @@ class Parker(AbsBfield):
     --------
     >>> from gtsimulation.magnetic_field.heliosphere import Parker
 
-    Create a model with default parameters (regular field only, no noise).
+    Create a model with default parameters (regular field only, no turbulence).
     Compute the field at Earth's orbit (1 AU along the X-axis).
 
     >>> model = Parker()
@@ -99,8 +96,8 @@ class Parker(AbsBfield):
     km2AU = 1 / Units.AU2km
 
     def __init__(self, date: datetime.date | int = 0, magnitude=2.09, polarity=-1, tilt_angle=None,
-                 use_reg=True, use_hcs=True, use_cir=False, use_noise=False, use_slab=True,  use_2d=True,
-                 noise_num=256, log_kmin=1, log_kmax=6, coeff_noise=0.47, coeff_2d=2.9):
+                 use_reg=True, use_hcs=True, use_turb=False, use_slab=True, use_2d=True,
+                 num_turb=256, log_kmin=1, log_kmax=6, coeff_turb=0.47, coeff_2d=2.9):
         super().__init__()
         self.Region = Regions.Heliosphere
         self.ModelName = "Parker"
@@ -109,13 +106,12 @@ class Parker(AbsBfield):
         self.tilt_angle = tilt_angle
         self.use_reg = use_reg
         self.use_hcs = use_hcs
-        self.use_cir = use_cir
         self.use_slab = use_slab
         self.use_2d = use_2d
-        self.coeff_noise = coeff_noise
+        self.coeff_turb = coeff_turb
         self.coeff_2d = coeff_2d
         self.__set_time(date)
-        self.__set_noise(use_noise, noise_num, log_kmin, log_kmax)
+        self._init_turb(use_turb, num_turb, log_kmin, log_kmax)
 
     def __set_time(self, date: int | datetime.datetime):
         self.Date = date
@@ -136,7 +132,7 @@ class Parker(AbsBfield):
 
         A0 = self.magnitude * self.polarity
         t = self.t
-        r, R, theta, phi = transformations.Cart2Sphere(x, y, z)
+        r, _, theta, phi = transformations.cart_to_sphere(x, y, z)
         v_wind = self.v_wind(theta, self.km2AU)
         omega = self.omega
         rs = self.rs
@@ -158,53 +154,22 @@ class Parker(AbsBfield):
 
             Br, Bphi = self._calc_regular(A0, t, r, theta, phi, v_wind, omega, rs, years11, alpha, dalpha, use_hcs)
 
-            # alpha -= np.pi / years11 * (r - rs) / v_wind * dalpha
-            #
-            # theta0 = np.pi / 2 - np.arctan(-np.tan(alpha) * np.sin(phi + omega * (r - rs) / v_wind -
-            #                                                        omega * t))
-            #
-            # HCS = self.HCS(theta, theta0, r) * (r >= rs)
-            # Br = A0 / r ** 2 * HCS
-            # Bphi = -A0 / r ** 2 * (((r - rs) * omega) / v_wind) * np.sin(theta) * HCS
+            Bx, By, Bz = transformations.sphere_to_cart(Br, 0, Bphi, theta, phi)
 
-            Bx, By, Bz = transformations.Sphere2Cart(Br, 0, Bphi, theta, phi)
-
-        if self.use_cir:
-            # TODO: add CIR
-            pass
-
-        if not self.use_noise:
+        if not self.use_turb:
             return Bx, By, Bz
 
-        # coeff2d = 1.4
-        # coeffslab = coeff2d / 2
-
-        a = v_wind / omega
-
-        A_rad = self.A_rad
-        alpha_rad = self.alpha_rad
-        delta_rad = self.delta_rad
-
-        A_az = self.A_az
-        alpha_az = self.alpha_az
-        delta_az = self.delta_az
-
-        A_2D = self.A_2D
-        alpha_2D = self.alpha_2D
-        delta_2D = self.delta_2D
-
-        k = self.k
-        dk = self.dk
-
-        Bx_n, By_n, Bz_n = self._calc_noise(r, theta, phi, a,
-                                            A_rad, alpha_rad, delta_rad,
-                                            A_az, alpha_az, delta_az,
-                                            A_2D, alpha_2D, delta_2D,
-                                            rs, k, dk, self.use_slab, self.use_2d, self.coeff_2d)
-
-        Bx += self.magnitude * self.coeff_noise * Bx_n
-        By += self.magnitude * self.coeff_noise * By_n
-        Bz += self.magnitude * self.coeff_noise * Bz_n
+        bx_turb, by_turb, bz_turb = self._calc_turb(
+            r, theta, phi, v_wind / omega,
+            self.A_rad, self.alpha_rad, self.delta_rad,
+            self.A_az, self.alpha_az, self.delta_az,
+            self.A_2D, self.alpha_2D, self.delta_2D,
+            rs, self.k, self.dk, self.use_slab, self.use_2d, self.coeff_2d,
+        )
+        scale = self.magnitude * self.coeff_turb
+        Bx += scale * bx_turb
+        By += scale * by_turb
+        Bz += scale * bz_turb
 
         return Bx, By, Bz
 
@@ -256,58 +221,47 @@ class Parker(AbsBfield):
     def v_wind(theta, km2AU):
         return (300 + 475 * (1 - np.sin(theta) ** 8)) * km2AU
 
-    @classmethod
-    def a(cls, theta):
-        return cls.v_wind(theta) / cls.omega
-
-    @staticmethod
-    @njit(fastmath=True)
-    def HCS(theta, theta0, r):
-        L = 0.0002
-        dt = r * (theta - theta0) / L
-        return -np.tanh(dt)
-
-    def __set_noise(self, use_noise, noise_num, log_kmin, log_kmax):
-        self.use_noise = use_noise
-        if self.use_noise is False:
+    def _init_turb(self, use_turb, num_turb, log_kmin, log_kmax):
+        self.use_turb = use_turb
+        if self.use_turb is False:
             return
 
-        self.noise_num = noise_num
+        self.num_turb = num_turb
         self.log_kmin = log_kmin
         self.log_kmax = log_kmax
 
-        self.k = np.logspace(log_kmin, log_kmax, self.noise_num)[:, np.newaxis]
-        self.dk = self.k * (10 ** ((log_kmax - log_kmin) / (self.noise_num - 1)) - 1)
+        self.k = np.logspace(log_kmin, log_kmax, self.num_turb)[:, np.newaxis]
+        self.dk = self.k * (10 ** ((log_kmax - log_kmin) / (self.num_turb - 1)) - 1)
 
-        self.A_2D = np.random.randn(self.noise_num, 1) / 130
-        self.alpha_2D = np.random.rand(self.noise_num, 1) * 2 * np.pi
+        self.A_2D = np.random.randn(self.num_turb, 1) / 130
+        self.alpha_2D = np.random.rand(self.num_turb, 1) * 2 * np.pi
         n = np.trunc(np.sin(self.alpha_2D) * self.k)
         self.alpha_2D = np.real(np.arcsin(n / self.k) * (np.cos(self.alpha_2D) > 0) +
                                 (np.pi - np.arcsin(n / self.k)) * (np.cos(self.alpha_2D) < 0))
-        self.delta_2D = np.random.rand(self.noise_num, 1) * 2 * np.pi
+        self.delta_2D = np.random.rand(self.num_turb, 1) * 2 * np.pi
 
-        self.A_rad = np.random.randn(self.noise_num, 1) / 1.5
-        self.alpha_rad = np.random.rand(self.noise_num, 1) * 2 * np.pi
+        self.A_rad = np.random.randn(self.num_turb, 1) / 1.5
+        self.alpha_rad = np.random.rand(self.num_turb, 1) * 2 * np.pi
         n = np.trunc(np.sin(self.alpha_rad) * self.k)
         self.alpha_rad = np.real(np.arcsin(n / self.k) * (np.cos(self.alpha_rad) > 0) +
                                  (np.pi - np.arcsin(n / self.k)) * (np.cos(self.alpha_rad) < 0))
-        self.delta_rad = np.random.rand(self.noise_num, 1) * 2 * np.pi
+        self.delta_rad = np.random.rand(self.num_turb, 1) * 2 * np.pi
 
-        self.A_az = np.random.randn(self.noise_num, 1) / 4.5
-        self.alpha_az = np.random.rand(self.noise_num, 1) * 2 * np.pi
+        self.A_az = np.random.randn(self.num_turb, 1) / 4.5
+        self.alpha_az = np.random.rand(self.num_turb, 1) * 2 * np.pi
 
         n = np.trunc(np.sin(self.alpha_az) * self.k)
         self.alpha_az = np.real(np.arcsin(n / self.k) * (np.cos(self.alpha_az) > 0) +
                                 (np.pi - np.arcsin(n / self.k)) * (np.cos(self.alpha_az) < 0))
-        self.delta_az = np.random.rand(self.noise_num, 1) * 2 * np.pi
+        self.delta_az = np.random.rand(self.num_turb, 1) * 2 * np.pi
 
     @staticmethod
     @njit(fastmath=True)
-    def _calc_noise(r, theta, phi, a,
-                    A_rad, alpha_rad, delta_rad,
-                    A_az, alpha_az, delta_az,
-                    A_2d, alpha_2d, delta_2d,
-                    rs, k, dk, use_slab, use_2d, component_2d):
+    def _calc_turb(r, theta, phi, a,
+                   A_rad, alpha_rad, delta_rad,
+                   A_az, alpha_az, delta_az,
+                   A_2d, alpha_2d, delta_2d,
+                   rs, k, dk, use_slab, use_2d, component_2d):
         """
         doi.org/10.3847/1538-4357/aca892/meta
         """
@@ -410,18 +364,7 @@ class Parker(AbsBfield):
             Btheta += coeff_2d * Btheta_2d + coeff_slab * (Btheta_az + Btheta_rad)
             Bphi += coeff_2d * Bphi_2d + coeff_slab * (Bphi_az + Bphi_rad)
 
-        # B = np.zeros((3, *Br_2d.shape))
-        # B[0] = Br_2d + coeff_slab * (Br_az + Br_rad)
-        # B[1] = Btheta_2d + coeff_slab * (Btheta_az + Btheta_rad)
-        # B[2] = Bphi_2d + coeff_slab * (Bphi_az + Bphi_rad)
-        # B_s = np.sum(B, axis=1)
-        # Br, Btheta, Bphi = B_s[0], B_s[1], B_s[2]
-
-        # Br = np.sum(Br_2d + coeff_slab * (Br_az + Br_rad), axis=0)
-        # Btheta = np.sum(Btheta_2d + coeff_slab * (Btheta_az + Btheta_rad), axis=0)
-        # Bphi = np.sum(Bphi_2d + coeff_slab * (Bphi_az + Bphi_rad), axis=0)
-
-        Bx, By, Bz = transformations.Sphere2Cart(Br, Btheta, Bphi, theta, phi)
+        Bx, By, Bz = transformations.sphere_to_cart(Br, Btheta, Bphi, theta, phi)
         return Bx * (r > rs), By * (r > rs), Bz * (r > rs)
 
     def __str__(self):
@@ -430,17 +373,16 @@ class Parker(AbsBfield):
             f"\tRegular: {self.use_reg}\n"
             f"\tMagnitude: {self.magnitude}\n"
             f"\tHCS: {self.use_hcs}\n"
-            f"\tCIR: {self.use_cir}\n"
             f"\tPolarity: {self.polarity}\n"
-            f"\tNoise: {self.use_noise}"
+            f"\tTurbulence: {self.use_turb}"
         )
-        if self.use_noise:
+        if self.use_turb:
             s += (
                 f"\n\tMin wave length: {self.log_kmin}"
                 f"\n\tMax wave length: {self.log_kmax}"
-                f"\n\tNumber of waves: {self.noise_num}"
-                f"\n\tCoeff_Noise: {self.coeff_noise}"
-                f"\n\tCoeff_2d: {self.coeff_2d}"
+                f"\n\tNumber of waves: {self.num_turb}"
+                f"\n\tTurbulence coefficient: {self.coeff_turb}"
+                f"\n\t2D coefficient: {self.coeff_2d}"
                 f"\n\tUsing Slab: {self.use_slab}"
                 f"\n\tUsing 2D: {self.use_2d}"
             )

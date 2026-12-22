@@ -1,14 +1,59 @@
 import numpy as np
-from numba import jit
+from numba import njit
 
 from gtsimulation.common import Units, Regions
 from gtsimulation.magnetic_field import AbsBfield
 
 
 class UniformHelio(AbsBfield):
+    """
+    Uniform heliospheric magnetic field with periodic slab and 2D turbulence.
+
+    Use this model to study particle transport in a fixed Cartesian frame
+    and isolate the effects of each turbulence component. The regular field
+    points along the positive z-axis and has a strength of 6 nT. Both
+    turbulent components perturb the field in the xy-plane. The slab
+    component varies only with z and the 2D component only with x and y.
+
+    The model generates a static realization of each enabled component at
+    initialization using inverse Fourier transforms with random phases.
+    It samples the periodic grids by linear interpolation for slab turbulence
+    and bilinear interpolation for 2D turbulence.
+
+    Parameters
+    ----------
+    use_turb : bool, default=True
+        Include turbulent fluctuations.
+    use_reg : bool, default=True
+        Include the uniform background field.
+    use_slab : bool, default=True
+        Include the slab component when turbulence is enabled.
+    use_2d : bool, default=True
+        Include the 2D component when turbulence is enabled.
+    coeff_slab : float, default=0.4
+        Amplitude multiplier for the slab component.
+    coeff_2d : float, default=39000
+        Amplitude multiplier for the 2D component.
+    q : float, default=1
+        Spectral index of the energy-containing range of the 2D spectrum.
+    nu : float, default=5/3
+        Inertial-range spectral index of both components.
+    p : float, default=2.61
+        Dissipation-range spectral index of the slab spectrum.
+
+    Examples
+    --------
+    Sample the background field with slab turbulence only.
+    Coordinates are in AU and the returned field components are in nT.
+
+    >>> from gtsimulation.magnetic_field.heliosphere import UniformHelio
+    >>> model = UniformHelio(use_2d=False)
+    >>> bx, by, bz = model.calc_field(0.0, 0.0, 0.01)
+    """
+
     to_meters = Units.AU2m
 
-    def __init__(self, use_noise=True, use_reg=True, use_slab=True, use_2d=True, coeff_slab=0.4, coeff_2d=39000, q=1, nu=5/3, p=2.61):
+    def __init__(self, use_turb=True, use_reg=True, use_slab=True, use_2d=True, coeff_slab=0.4, coeff_2d=39000, q=1, nu=5/3, p=2.61):
         super().__init__()
 
         self.Region = Regions.Heliosphere
@@ -16,7 +61,7 @@ class UniformHelio(AbsBfield):
 
         self.B0 = 6
         self.use_reg = use_reg
-        self.use_noise = use_noise
+        self.use_turb = use_turb
         self.use_2d = use_2d
         self.use_slab = use_slab
 
@@ -45,7 +90,7 @@ class UniformHelio(AbsBfield):
         self.Bx_slab, self.By_slab = np.zeros(self.Nz), np.zeros(self.Nz)
         self.Bx_2d, self.By_2d = np.zeros((self.Nx, self.Ny)), np.zeros((self.Nx, self.Ny))
 
-        if self.use_noise:
+        if self.use_turb:
             if self.use_slab:
                 self.Bx_slab, self.By_slab = self._generate_slab()
             if self.use_2d:
@@ -53,11 +98,8 @@ class UniformHelio(AbsBfield):
 
     def _generate_slab(self):
         N = self.Nz
-        # k_max = 2 * np.pi/self.l3_slab
-        # k_min = 2 * np.pi/self.l0_slab
         z_max = self.l0_slab
         k = 2 * np.pi / z_max * np.arange(N) + 1e-12
-        # k = np.linspace(k_min, k_max, N)
         P_m = self.calc_spectrum_slab(k)
         h = z_max / N
         X_m = np.sqrt(N * P_m / (2 * h)) * np.exp(1.j * np.random.rand(N) * 2 * np.pi)
@@ -72,7 +114,7 @@ class UniformHelio(AbsBfield):
         return self._calc_spectrum_slab(k_par, self.nu, self.p, self.l0_slab, self.l1_slab, self.l2_slab, self.l3_slab)
 
     @staticmethod
-    @jit(fastmath=True, nopython=True)
+    @njit(fastmath=True)
     def _calc_spectrum_slab(k, s, p, l0, l1, l2, l3):
         k0 = 2 * np.pi / l0
         k1 = 2 * np.pi / l1
@@ -109,7 +151,7 @@ class UniformHelio(AbsBfield):
         return self._calc_spectrum_2d(k_perp, self.nu, self.q, self.l0_2d, self.l1_2d, self.l3_2d)
 
     @staticmethod
-    @jit(fastmath=True, nopython=True)
+    @njit(fastmath=True)
     def _calc_spectrum_2d(k, s, q, l0, l1, l3):
         k0 = 2 * np.pi / l0
         k1 = 2 * np.pi / l1
@@ -122,25 +164,24 @@ class UniformHelio(AbsBfield):
         pass
 
     def calc_field(self, x, y, z):
-        Bx = By = Bz = 0
-        if self.use_reg:
-            Bx, By, Bz = 0, 0, self.B0
-        if not self.use_noise:
-            return Bx, By, Bz
+        Bz = self.B0 if self.use_reg else 0
+        if not self.use_turb:
+            return 0, 0, Bz
 
-        Bx_n, By_n = self.__calc_noise(self.use_slab, self.Bx_slab, self.By_slab, self.Nz,
-                                       self.use_2d, self.Bx_2d, self.By_2d, self.Nx, self.Ny,
-                                       self.l0_2d, self.l0_2d, self.l0_slab,
-                                       x, y, z)
-
-        return Bx + Bx_n, By + By_n, Bz
+        bx_turb, by_turb = self._calc_turb(
+            self.use_slab, self.Bx_slab, self.By_slab, self.Nz,
+            self.use_2d, self.Bx_2d, self.By_2d, self.Nx, self.Ny,
+            self.l0_2d, self.l0_2d, self.l0_slab,
+            x, y, z,
+        )
+        return bx_turb, by_turb, Bz
 
     @staticmethod
-    @jit(nopython=True, fastmath=True)
-    def __calc_noise(use_slab, Bx_slab, By_slab, Nz,
-                     use_2d, Bx_2d, By_2d, Nx, Ny,
-                     x_max, y_max, z_max,
-                     x, y, z):
+    @njit(fastmath=True)
+    def _calc_turb(use_slab, Bx_slab, By_slab, Nz,
+                   use_2d, Bx_2d, By_2d, Nx, Ny,
+                   x_max, y_max, z_max,
+                   x, y, z):
         Bx, By = 0, 0
         if use_slab:
             rz = z % z_max
@@ -174,9 +215,9 @@ class UniformHelio(AbsBfield):
         s = (
             f"{self.ModelName}\n"
             f"\tRegular: {self.use_reg}\n"
-            f"\tNoise: {self.use_noise}"
+            f"\tTurbulence: {self.use_turb}"
         )
-        if self.use_noise:
+        if self.use_turb:
             s += (
                 f"\n\tUsing Slab: {self.use_slab}"
                 f"\n\tCoeff Slab: {self.coeff_slab}"
