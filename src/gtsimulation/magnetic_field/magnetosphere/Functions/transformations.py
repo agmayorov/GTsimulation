@@ -11,7 +11,7 @@ def DirectionEarthtoSun(Year, Day, Secs):
     SRASN = 0
     if Year > 1901 or Year < 2099:
         FDAY = Secs / 86400
-        DJ = 365 * (Year - 1900) + (Year - 1901) / 4 + Day + FDAY - 0.5
+        DJ = 365 * (Year - 1900) + (Year - 1901) // 4 + Day + FDAY - 0.5
         T = DJ / 36525
         VL = np.mod(279.696678 + 0.9856473354 * DJ, 360)
         GST = np.mod(279.690983 + 0.9856473354 * DJ + 360 * FDAY + 180, 360)
