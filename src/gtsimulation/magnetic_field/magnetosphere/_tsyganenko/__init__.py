@@ -63,6 +63,8 @@ class Tsyganenko(AbsBfield):
         self.sec = self.Date.second + 60 * self.Date.minute + 3600 * self.Date.hour
         self.DTnum = self.Date.toordinal()  # + 366
         self.ps = self._get_psi()
+        if self.mod_code == "15B":
+            self._t15b_state = t15B.prepare_t15B(self.parmod, self.ps)
 
     def _get_psi(self):
         self.g, self.h, _ = LoadGaussCoeffs(self.Date)
@@ -117,7 +119,7 @@ class Tsyganenko(AbsBfield):
         elif self.mod_code == "05":
             Bx, By, Bz = ts05.ts05(self.parmod, self.ps, X, Y, Z)
         elif self.mod_code == "15B":
-            Bx, By, Bz = t15B.t15B(self.parmod, self.ps, X, Y, Z)
+            Bx, By, Bz = t15B.t15B(self._t15b_state, self.ps, X, Y, Z)
 
         Bx, By, Bz = transformations.geo2gsm(Bx, By, Bz, self.year, self.doy, self.sec, self.g, self.h, inverse=True)
         return Bx, By, Bz
