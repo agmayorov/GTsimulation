@@ -248,11 +248,11 @@ def main():
 
     with check("UniformHelio: regular field"):
         from gtsimulation.magnetic_field.heliosphere import UniformHelio
-        UniformHelio(use_turb=False)
+        UniformHelio(turbulence_level=0)
 
     with check("UniformHelio: slab turbulence"):
         from gtsimulation.magnetic_field.heliosphere import UniformHelio
-        UniformHelio(use_turb=True, use_slab=True, use_2d=False)
+        UniformHelio(fraction_2d=0)
 
     if args.skip_heavy:
         skipped.extend(["UniformHelio: 2D turbulence (--skip-heavy)",
@@ -260,11 +260,11 @@ def main():
     else:
         with check("UniformHelio: 2D turbulence (large constructor allocations)"):
             from gtsimulation.magnetic_field.heliosphere import UniformHelio
-            UniformHelio(use_turb=True, use_slab=False, use_2d=True)
+            UniformHelio(fraction_2d=1)
 
         with check("UniformHelio: slab + 2D turbulence (large constructor allocations)"):
             from gtsimulation.magnetic_field.heliosphere import UniformHelio
-            UniformHelio(use_turb=True, use_slab=True, use_2d=True)
+            UniformHelio()
 
     print("\n--- Galaxy fields ---", flush=True)
     with check("JF12mod: regular field"):
