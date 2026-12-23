@@ -131,6 +131,8 @@ class GyroCenterFlux(Flux):
 
         self.B = np.array(Bfield.get_field(*self.coo_gyr)) * 1e9
         self.Bm = np.linalg.norm(self.B)
+        if not np.isfinite(self.Bm) or self.Bm == 0:
+            raise ValueError("GyroCenterFlux requires a finite nonzero magnetic field")
 
     def generate(self):
         self.generate_particles()
@@ -139,14 +141,23 @@ class GyroCenterFlux(Flux):
         charges = np.array([int(particle.Z) for particle in self.particles])
 
         r_lar = self.larmor(self.kinetic_energy, self.Bm, masses, charges, self.pitchd.flatten())[:, np.newaxis]
-        B3 = self.B/self.Bm
-        B1 = np.copy(B3)
-        B1[0] = -(B1[1] ** 2 + B1[2] ** 2) / B1[0]
-        B1 /= np.linalg.norm(B1)
+        B3 = self.B / self.Bm
+        # Preserve the phase origin without dividing by the x component of B.
+        B1 = np.cross(B3, [0., B3[2], -B3[1]])
+        if B3[0] < 0:
+            B1 = -B1
+        if np.linalg.norm(B1) == 0:
+            B1 = np.array([0., 1., 0.])
+        else:
+            B1 /= np.linalg.norm(B1)
         B2 = np.cross(B3, B1)
-        init_v = B1 + np.tan(self.phased * np.pi / 180) * B2 + 1 / np.tan(self.pitchd * np.pi / 180) * B3
-        init_v /= np.linalg.norm(init_v, axis=1, keepdims=True)
-        offset = ((np.cross(init_v, self.B) / np.linalg.norm(np.cross(init_v, self.B), axis=1)[:, np.newaxis]) * r_lar)
+
+        pitch = np.deg2rad(self.pitchd)
+        phase = np.deg2rad(self.phased)
+        transverse = np.cos(phase) * B1 + np.sin(phase) * B2
+        sin_pitch = np.where(self.pitchd == 180, 0., np.sin(pitch))
+        init_v = sin_pitch * transverse + np.cos(pitch) * B3
+        offset = np.cross(transverse, B3) * r_lar
         init_coo = self.coo_gyr - offset
         self.v = init_v
         self.r = init_coo
@@ -168,7 +179,8 @@ class GyroCenterFlux(Flux):
         :return: Output larmor radius in m
         """
         cc = 299_792_458.
-        return (np.sqrt((T + M) ** 2 - M ** 2) * 1e6 / cc * np.sin(pitchd / 180 * np.pi)) / (Z * Bm * 1e-9)
+        sin_pitch = np.where(pitchd == 180, 0., np.sin(np.deg2rad(pitchd)))
+        return (np.sqrt((T + M) ** 2 - M ** 2) * 1e6 / cc * sin_pitch) / (Z * Bm * 1e-9)
 
     def __str__(self):
         return super().__str__() + (
