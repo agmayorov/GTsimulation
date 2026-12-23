@@ -616,6 +616,7 @@ class GTSimulator(ABC):
         SavePA = self.Save["PitchAngles"]
         SaveLR = self.Save["LarmorRadii"]
         SaveGC = self.Save["GuidingCenter"]
+        need_pitch_angle = SavePA or SaveLR or SaveGC
 
         Gen = self.__gen
         GenMax = 1 if self.nuclear_interaction is None else self.nuclear_interaction.max_generations
@@ -715,7 +716,7 @@ class GTSimulator(ABC):
             GuidingCenter = None
 
             for i in range(Num):
-                if SavePA:
+                if need_pitch_angle:
                     PitchAngle = functions.CalcPitchAngles(B, Vm)
                 if SaveLR:
                     LarmorRadius = functions.CalcLarmorRadii(np.linalg.norm(B), T, PitchAngle, M, int(particle.Z))
@@ -868,7 +869,7 @@ class GTSimulator(ABC):
                 brck = self._check_break(r, r0, BCcenter, TotPathLen, TotTime, full_revolutions, BrckArr)
                 brk = brck[1]
                 if brck[0] or self.IsPrimDeath:
-                    if SavePA:
+                    if need_pitch_angle:
                         PitchAngle = functions.CalcPitchAngles(B, Vm)
                     if SaveLR:
                         LarmorRadius = functions.CalcLarmorRadii(np.linalg.norm(B), T, PitchAngle, M, int(particle.Z))
