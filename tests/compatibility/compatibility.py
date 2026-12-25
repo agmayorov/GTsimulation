@@ -246,25 +246,25 @@ def main():
             from gtsimulation.magnetic_field.heliosphere import ParkerUniform
             ParkerUniform(x=1., y=0.1, z=0.2, use_turb=True, use_slab=slab, use_2d=two_d)
 
-    with check("UniformHelio: regular field"):
-        from gtsimulation.magnetic_field.heliosphere import UniformHelio
-        UniformHelio(turbulence_level=0)
+    with check("Slab2D: regular field"):
+        from gtsimulation.magnetic_field.heliosphere import Slab2D
+        Slab2D(turbulence_level=0)
 
-    with check("UniformHelio: slab turbulence"):
-        from gtsimulation.magnetic_field.heliosphere import UniformHelio
-        UniformHelio(fraction_2d=0)
+    with check("Slab2D: slab turbulence"):
+        from gtsimulation.magnetic_field.heliosphere import Slab2D
+        Slab2D(fraction_2d=0)
 
     if args.skip_heavy:
-        skipped.extend(["UniformHelio: 2D turbulence (--skip-heavy)",
-                        "UniformHelio: slab + 2D turbulence (--skip-heavy)"])
+        skipped.extend(["Slab2D: 2D turbulence (--skip-heavy)",
+                        "Slab2D: slab + 2D turbulence (--skip-heavy)"])
     else:
-        with check("UniformHelio: 2D turbulence (large constructor allocations)"):
-            from gtsimulation.magnetic_field.heliosphere import UniformHelio
-            UniformHelio(fraction_2d=1)
+        with check("Slab2D: 2D turbulence (large constructor allocations)"):
+            from gtsimulation.magnetic_field.heliosphere import Slab2D
+            Slab2D(fraction_2d=1)
 
-        with check("UniformHelio: slab + 2D turbulence (large constructor allocations)"):
-            from gtsimulation.magnetic_field.heliosphere import UniformHelio
-            UniformHelio()
+        with check("Slab2D: slab + 2D turbulence (large constructor allocations)"):
+            from gtsimulation.magnetic_field.heliosphere import Slab2D
+            Slab2D()
 
     print("\n--- Galaxy fields ---", flush=True)
     with check("JF12mod: regular field"):
